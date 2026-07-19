@@ -38,7 +38,8 @@
 //! and `expiring_map` (for time-to-live caching) crates currently meet these requirements.
 //!
 //! Currently, this crate only works on nightly rust. However, once the 2018 edition stabilizes as well as the
-//! procedural macro diagnostic interface, it should be able to run on stable.
+//! procedural macro diagnostic interface, it should be able to run on stable. Async functions are supported;
+//! the generated wrapper awaits the renamed function body before caching the result.
 //!
 //! # Configuration:
 //!
@@ -239,6 +240,7 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
     original_fn.attrs = out_attributes;
 
     let mut new_fn = original_fn.clone();
+    let is_async = original_fn.asyncness.is_some();
 
     let return_type = get_cache_fn_return_type(&original_fn)?;
 
@@ -257,6 +259,13 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
         args: call_args.clone(),
         func: Box::new(fn_path),
     };
+    let inner_fn_call = if is_async {
+        syn::Expr::Verbatim(syn::ExprVerbatim {
+            tts: quote!((#fn_call).await),
+        })
+    } else {
+        syn::Expr::Call(fn_call)
+    };
 
     let tuple_type = syn::TypeTuple {
         paren_token: syn::token::Paren {
@@ -274,7 +283,7 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
         &cache_type_with_generics,
         &attr.cache_creation_expr,
         &cloned_args,
-        &fn_call,
+        &inner_fn_call,
         &macro_config,
     );
 
@@ -293,7 +302,7 @@ fn build_cache_body(
     full_cache_type: &syn::Type,
     cache_new: &syn::Expr,
     cloned_args: &syn::ExprTuple,
-    inner_fn_call: &syn::ExprCall,
+    inner_fn_call: &syn::Expr,
     config: &config::Config,
 ) -> syn::Block {
     if config.use_tls {
@@ -308,9 +317,9 @@ fn build_tls_cache_body(
     full_cache_type: &syn::Type,
     cache_new: &syn::Expr,
     cloned_args: &syn::ExprTuple,
-    inner_fn_call: &syn::ExprCall,
+    inner_fn_call: &syn::Expr,
 ) -> syn::Block {
-    parse_quote! {
+    let body = quote! {
         {
             use std::cell::RefCell;
             use std::thread_local;
@@ -318,25 +327,29 @@ fn build_tls_cache_body(
                 static cache: RefCell<#full_cache_type> =
                     RefCell::new(#cache_new);
             );
-            cache.with(|c| {
-                let mut cache_ref = c.borrow_mut();
-                let cloned_args = #cloned_args;
+            let cloned_args = #cloned_args;
 
+            let stored_result = cache.with(|c| {
+                let mut cache_ref = c.borrow_mut();
                 let stored_result = cache_ref.get_mut(&cloned_args);
                 if let Some(stored_result) = stored_result {
-                    return stored_result.clone()
+                    Some(stored_result.clone())
+                } else {
+                    None
                 }
+            });
 
-                // Don't hold a mutable borrow across
-                // the recursive function call
-                drop(cache_ref);
+            if let Some(stored_result) = stored_result {
+                return stored_result;
+            }
 
-                let ret = #inner_fn_call;
-                c.borrow_mut().insert(cloned_args, ret.clone());
-                ret
-            })
+            let ret = #inner_fn_call;
+            cache.with(|c| c.borrow_mut().insert(cloned_args, ret.clone()));
+            ret
         }
-    }
+    };
+
+    make_verbatim_block(body)
 }
 
 // Build the body of the caching function which guards the static cache with a mutex.
@@ -344,9 +357,9 @@ fn build_mutex_cache_body(
     full_cache_type: &syn::Type,
     cache_new: &syn::Expr,
     cloned_args: &syn::ExprTuple,
-    inner_fn_call: &syn::ExprCall,
+    inner_fn_call: &syn::Expr,
 ) -> syn::Block {
-    parse_quote! {
+    let body = quote! {
         {
             use lazy_static::lazy_static;
             use std::sync::Mutex;
@@ -372,6 +385,19 @@ fn build_mutex_cache_body(
             cache_unlocked.insert(cloned_args, ret.clone());
             ret
         }
+    };
+
+    make_verbatim_block(body)
+}
+
+fn make_verbatim_block(body: proc_macro2::TokenStream) -> syn::Block {
+    syn::Block {
+        brace_token: syn::token::Brace {
+            span: proc_macro2::Span::call_site(),
+        },
+        stmts: vec![syn::Stmt::Expr(syn::Expr::Verbatim(syn::ExprVerbatim {
+            tts: body,
+        }))],
     }
 }
 

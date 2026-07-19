@@ -48,7 +48,8 @@ The `LruCache` type used must accept two generic parameters `<Args, Return>` and
 and `expiring_map` (for time-to-live caching) crates currently meet these requirements.
 
 Currently, this crate only works on nightly rust. However, once the 2018 edition stabilizes as well as the
-procedural macro diagnostic interface, it should be able to run on stable.
+procedural macro diagnostic interface, it should be able to run on stable. Async functions are supported; the
+generated wrapper awaits the renamed function body before caching the result.
 
 # Configuration:
 
