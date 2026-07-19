@@ -1,5 +1,4 @@
 use std::result;
-use syn;
 
 pub struct DiagnosticError {
     diagnostic: String,
@@ -14,7 +13,10 @@ impl DiagnosticError {
             syn_error: None,
         }
     }
-    pub fn new_with_syn_error(diagnostic: String, syn_error: syn::parse::Error) -> DiagnosticError {
+    pub fn new_with_syn_error(
+        diagnostic: String,
+        syn_error: syn::parse::Error,
+    ) -> DiagnosticError {
         DiagnosticError {
             diagnostic,
             syn_error: Some(syn_error),

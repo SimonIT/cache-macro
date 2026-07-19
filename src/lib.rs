@@ -38,7 +38,8 @@
 //! and `expiring_map` (for time-to-live caching) crates currently meet these requirements.
 //!
 //! Currently, this crate only works on nightly rust. However, once the 2018 edition stabilizes as well as the
-//! procedural macro diagnostic interface, it should be able to run on stable.
+//! procedural macro diagnostic interface, it should be able to run on stable. Async functions are supported;
+//! the generated wrapper awaits the renamed function body before caching the result.
 //!
 //! # Configuration:
 //!
@@ -171,18 +172,15 @@
 //! }
 //! ```
 //!
-//#![feature(extern_crate_item_prelude)]
 //#![feature(proc_macro_diagnostic)]
-#![recursion_limit="128"]
+#![recursion_limit = "128"]
 extern crate proc_macro;
 
 use proc_macro::TokenStream;
-use syn;
-use syn::{Token, parse_quote};
-use syn::spanned::Spanned;
-use syn::punctuated::Punctuated;
 use quote::quote;
-use proc_macro2;
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::{parse_quote, Token};
 
 mod config;
 mod error;
@@ -215,10 +213,10 @@ pub fn cache(attr: TokenStream, item: TokenStream) -> TokenStream {
     let attr = parse_macro_input!(attr as Attr);
 
     match lru_cache_impl(attr, item.clone()) {
-        Ok(tokens) => return tokens,
+        Ok(tokens) => tokens,
         Err(e) => {
             e.emit();
-            return item;
+            item
         }
     }
 }
@@ -232,18 +230,18 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
         }
     };
 
-    let (macro_config, out_attributes) =
-        {
-            let attribs = &original_fn.attrs[..];
-            config::Config::parse_from_attributes(attribs)?
-        };
+    let (macro_config, out_attributes) = {
+        let attribs = &original_fn.attrs[..];
+        config::Config::parse_from_attributes(attribs)?
+    };
     original_fn.attrs = out_attributes;
 
     let mut new_fn = original_fn.clone();
+    let is_async = original_fn.asyncness.is_some();
 
     let return_type = get_cache_fn_return_type(&original_fn)?;
 
-    let new_name = format!("__lru_base_{}", original_fn.ident.to_string());
+    let new_name = format!("__lru_base_{}", original_fn.ident);
     original_fn.ident = syn::Ident::new(&new_name[..], original_fn.ident.span());
 
     let (call_args, types, cache_args) = get_args_and_types(&original_fn, &macro_config)?;
@@ -252,13 +250,24 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
 
     let fn_call = syn::ExprCall {
         attrs: Vec::new(),
-        paren_token: syn::token::Paren { span: proc_macro2::Span::call_site() },
+        paren_token: syn::token::Paren {
+            span: proc_macro2::Span::call_site(),
+        },
         args: call_args.clone(),
-        func: Box::new(fn_path)
+        func: Box::new(fn_path),
+    };
+    let inner_fn_call = if is_async {
+        syn::Expr::Verbatim(syn::ExprVerbatim {
+            tts: quote!((#fn_call).await),
+        })
+    } else {
+        syn::Expr::Call(fn_call)
     };
 
     let tuple_type = syn::TypeTuple {
-        paren_token: syn::token::Paren { span: proc_macro2::Span::call_site() },
+        paren_token: syn::token::Paren {
+            span: proc_macro2::Span::call_site(),
+        },
         elems: types,
     };
 
@@ -267,11 +276,15 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
         #cache_type<#tuple_type, #return_type>
     };
 
-    let lru_body = build_cache_body(&cache_type_with_generics, &attr.cache_creation_expr, &cloned_args,
-        &fn_call, &macro_config);
+    let lru_body = build_cache_body(
+        &cache_type_with_generics,
+        &attr.cache_creation_expr,
+        &cloned_args,
+        &inner_fn_call,
+        &macro_config,
+    );
 
-
-    new_fn.block = Box::new(lru_body);
+    *new_fn.block = lru_body;
 
     let out = quote! {
         #original_fn
@@ -282,10 +295,13 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
 }
 
 // Build the body of the caching function. What is constructed depends on the config value.
-fn build_cache_body(full_cache_type: &syn::Type, cache_new: &syn::Expr,
-                    cloned_args: &syn::ExprTuple, inner_fn_call: &syn::ExprCall,
-                    config: &config::Config) -> syn::Block
-{
+fn build_cache_body(
+    full_cache_type: &syn::Type,
+    cache_new: &syn::Expr,
+    cloned_args: &syn::ExprTuple,
+    inner_fn_call: &syn::Expr,
+    config: &config::Config,
+) -> syn::Block {
     if config.use_tls {
         build_tls_cache_body(full_cache_type, cache_new, cloned_args, inner_fn_call)
     } else {
@@ -294,10 +310,13 @@ fn build_cache_body(full_cache_type: &syn::Type, cache_new: &syn::Expr,
 }
 
 // Build the body of the caching function which puts the cache in thread-local storage.
-fn build_tls_cache_body(full_cache_type: &syn::Type, cache_new: &syn::Expr,
-                     cloned_args: &syn::ExprTuple, inner_fn_call: &syn::ExprCall) -> syn::Block
-{
-    parse_quote! {
+fn build_tls_cache_body(
+    full_cache_type: &syn::Type,
+    cache_new: &syn::Expr,
+    cloned_args: &syn::ExprTuple,
+    inner_fn_call: &syn::Expr,
+) -> syn::Block {
+    let body = quote! {
         {
             use std::cell::RefCell;
             use std::thread_local;
@@ -305,32 +324,39 @@ fn build_tls_cache_body(full_cache_type: &syn::Type, cache_new: &syn::Expr,
                 static cache: RefCell<#full_cache_type> =
                     RefCell::new(#cache_new);
             );
-            cache.with(|c| {
-                let mut cache_ref = c.borrow_mut();
-                let cloned_args = #cloned_args;
+            let cloned_args = #cloned_args;
 
+            let stored_result = cache.with(|c| {
+                let mut cache_ref = c.borrow_mut();
                 let stored_result = cache_ref.get_mut(&cloned_args);
                 if let Some(stored_result) = stored_result {
-                    return stored_result.clone()
+                    Some(stored_result.clone())
+                } else {
+                    None
                 }
+            });
 
-                // Don't hold a mutable borrow across
-                // the recursive function call
-                drop(cache_ref);
+            if let Some(stored_result) = stored_result {
+                return stored_result;
+            }
 
-                let ret = #inner_fn_call;
-                c.borrow_mut().insert(cloned_args, ret.clone());
-                ret
-            })
+            let ret = #inner_fn_call;
+            cache.with(|c| c.borrow_mut().insert(cloned_args, ret.clone()));
+            ret
         }
-    }
+    };
+
+    make_verbatim_block(body)
 }
 
 // Build the body of the caching function which guards the static cache with a mutex.
-fn build_mutex_cache_body(full_cache_type: &syn::Type, cache_new: &syn::Expr,
-                     cloned_args: &syn::ExprTuple, inner_fn_call: &syn::ExprCall) -> syn::Block
-{
-    parse_quote! {
+fn build_mutex_cache_body(
+    full_cache_type: &syn::Type,
+    cache_new: &syn::Expr,
+    cloned_args: &syn::ExprTuple,
+    inner_fn_call: &syn::Expr,
+) -> syn::Block {
+    let body = quote! {
         {
             use lazy_static::lazy_static;
             use std::sync::Mutex;
@@ -356,6 +382,19 @@ fn build_mutex_cache_body(full_cache_type: &syn::Type, cache_new: &syn::Expr,
             cache_unlocked.insert(cloned_args, ret.clone());
             ret
         }
+    };
+
+    make_verbatim_block(body)
+}
+
+fn make_verbatim_block(body: proc_macro2::TokenStream) -> syn::Block {
+    syn::Block {
+        brace_token: syn::token::Brace {
+            span: proc_macro2::Span::call_site(),
+        },
+        stmts: vec![syn::Stmt::Expr(syn::Expr::Verbatim(syn::ExprVerbatim {
+            tts: body,
+        }))],
     }
 }
 
@@ -363,14 +402,24 @@ fn get_cache_fn_return_type(original_fn: &syn::ItemFn) -> Result<Box<syn::Type>>
     if let syn::ReturnType::Type(_, ref ty) = original_fn.decl.output {
         Ok(ty.clone())
     } else {
-        return Err(DiagnosticError::new(String::from("There's no point of caching the output of a function that has no output")));
+        Err(DiagnosticError::new(String::from("There's no point of caching the output of a function that has no output")))
     }
 }
 
 fn path_from_ident(ident: syn::Ident) -> syn::Expr {
     let mut segments: Punctuated<_, Token![::]> = Punctuated::new();
-    segments.push(syn::PathSegment { ident: ident, arguments: syn::PathArguments::None });
-    syn::Expr::Path(syn::ExprPath { attrs: Vec::new(), qself: None, path: syn::Path { leading_colon: None, segments: segments} })
+    segments.push(syn::PathSegment {
+        ident,
+        arguments: syn::PathArguments::None,
+    });
+    syn::Expr::Path(syn::ExprPath {
+        attrs: Vec::new(),
+        qself: None,
+        path: syn::Path {
+            leading_colon: None,
+            segments,
+        },
+    })
 }
 
 fn make_cloned_args_tuple(args: &Punctuated<syn::Expr, Token![,]>) -> syn::ExprTuple {
@@ -379,24 +428,35 @@ fn make_cloned_args_tuple(args: &Punctuated<syn::Expr, Token![,]>) -> syn::ExprT
         let call = syn::ExprMethodCall {
             attrs: Vec::new(),
             receiver: Box::new(arg.clone()),
-            dot_token: syn::token::Dot { spans: [arg.span(); 1] },
+            dot_token: syn::token::Dot {
+                spans: [arg.span(); 1],
+            },
             method: syn::Ident::new("clone", proc_macro2::Span::call_site()),
             turbofish: None,
-            paren_token: syn::token::Paren { span: proc_macro2::Span::call_site() },
+            paren_token: syn::token::Paren {
+                span: proc_macro2::Span::call_site(),
+            },
             args: Punctuated::new(),
         };
         cloned_args.push(syn::Expr::MethodCall(call));
     }
     syn::ExprTuple {
         attrs: Vec::new(),
-        paren_token: syn::token::Paren { span: proc_macro2::Span::call_site() },
+        paren_token: syn::token::Paren {
+            span: proc_macro2::Span::call_site(),
+        },
         elems: cloned_args,
     }
 }
 
-fn get_args_and_types(f: &syn::ItemFn, config: &config::Config) ->
-        Result<(Punctuated<syn::Expr, Token![,]>, Punctuated<syn::Type, Token![,]>, Punctuated<syn::Expr, Token![,]>)>
-{
+fn get_args_and_types(
+    f: &syn::ItemFn,
+    config: &config::Config,
+) -> Result<(
+    Punctuated<syn::Expr, Token![,]>,
+    Punctuated<syn::Type, Token![,]>,
+    Punctuated<syn::Expr, Token![,]>,
+)> {
     let mut call_args = Punctuated::<_, Token![,]>::new();
     let mut types = Punctuated::<_, Token![,]>::new();
     let mut cache_args = Punctuated::<_, Token![,]>::new();
@@ -410,19 +470,29 @@ fn get_args_and_types(f: &syn::ItemFn, config: &config::Config) ->
                 return Err(DiagnosticError::new(String::from("`&self` arguments are currently unsupported by lru_cache")));
             }
             syn::FnArg::Captured(arg_captured) => {
-                let mut segments: syn::punctuated::Punctuated<_, Token![::]> = syn::punctuated::Punctuated::new();
+                let mut segments: syn::punctuated::Punctuated<_, Token![::]> =
+                    syn::punctuated::Punctuated::new();
                 let arg_name;
                 if let syn::Pat::Ident(ref pat_ident) = arg_captured.pat {
                     arg_name = pat_ident.ident.clone();
-                    segments.push(syn::PathSegment { ident: pat_ident.ident.clone(), arguments: syn::PathArguments::None });
+                    segments.push(syn::PathSegment {
+                        ident: pat_ident.ident.clone(),
+                        arguments: syn::PathArguments::None,
+                    });
                 } else {
                     return Err(DiagnosticError::new(String::from("unsupported argument kind")));
                 }
 
-                let arg_path = syn::Expr::Path(syn::ExprPath { attrs: Vec::new(), qself: None, path: syn::Path { leading_colon: None, segments } });
+                let arg_path = syn::Expr::Path(syn::ExprPath {
+                    attrs: Vec::new(),
+                    qself: None,
+                    path: syn::Path {
+                        leading_colon: None,
+                        segments,
+                    },
+                });
 
                 if !config.ignore_args.contains(&arg_name) {
-
                     // If the arg type is a reference, remove the reference because the arg will be cloned
                     if let syn::Type::Reference(type_reference) = &arg_captured.ty {
                         if let Some(_m) = type_reference.mutability {
@@ -436,9 +506,8 @@ fn get_args_and_types(f: &syn::ItemFn, config: &config::Config) ->
                     cache_args.push(arg_path.clone());
                 }
 
-
                 call_args.push(arg_path);
-            },
+            }
             syn::FnArg::Inferred(_p) => {
                 return Err(DiagnosticError::new(String::from("inferred arguments are currently unsupported by lru_cache")));
             }
@@ -449,7 +518,9 @@ fn get_args_and_types(f: &syn::ItemFn, config: &config::Config) ->
     }
 
     if types.len() == 1 {
-        types.push_punct(syn::token::Comma { spans: [proc_macro2::Span::call_site(); 1] })
+        types.push_punct(syn::token::Comma {
+            spans: [proc_macro2::Span::call_site(); 1],
+        })
     }
 
     Ok((call_args, types, cache_args))

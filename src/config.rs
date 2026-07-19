@@ -1,11 +1,12 @@
-use std::default::Default;
 use std::collections::HashSet;
+use std::default::Default;
 
-use syn::{self, Token, parenthesized};
 use syn::parse::{Parse, ParseStream};
+use syn::{self, parenthesized, Token};
 
 use crate::error::{DiagnosticError, Result};
 
+#[derive(Default)]
 pub struct Config {
     pub ignore_args: HashSet<syn::Ident>,
     pub use_tls: bool,
@@ -20,18 +21,20 @@ enum ConfigAttrib {
     UseTls,
 }
 
-const CONFIG_ATTRIBUTE_NAME: &'static str = "cache_cfg";
+const CONFIG_ATTRIBUTE_NAME: &str = "cache_cfg";
 
 impl Config {
     // Parse any additional attributes present after `lru_cache` and return a configuration object
     // created from their contents. Additionally, return any attributes that were not handled here.
-    pub fn parse_from_attributes(attribs: &[syn::Attribute]) -> Result<(Config, Vec<syn::Attribute>)> {
+    pub fn parse_from_attributes(
+        attribs: &[syn::Attribute],
+    ) -> Result<(Config, Vec<syn::Attribute>)> {
         let mut parsed_attributes = Vec::new();
         let mut remaining_attributes = Vec::new();
 
         for attrib in attribs {
             let segs = &attrib.path.segments;
-            if segs.len() > 0 {
+            if !segs.is_empty() {
                 if segs[0].ident == CONFIG_ATTRIBUTE_NAME {
                     let tokens = attrib.tts.clone();
                     let parsed = syn::parse2::<ConfigAttrib>(tokens);
@@ -41,8 +44,7 @@ impl Config {
                             return Err(DiagnosticError::new_with_syn_error(format!("{}", e), e));
                         }
                     }
-                }
-                else {
+                } else {
                     remaining_attributes.push(attrib.clone());
                 }
             }
@@ -61,15 +63,6 @@ impl Config {
     }
 }
 
-impl Default for Config {
-    fn default() -> Config {
-        Config {
-            ignore_args: HashSet::new(),
-            use_tls: false,
-        }
-    }
-}
-
 impl Parse for ConfigAttrib {
     fn parse(input: ParseStream) -> syn::parse::Result<Self> {
         let content;
@@ -77,11 +70,14 @@ impl Parse for ConfigAttrib {
         let name = content.parse::<syn::Ident>()?;
 
         match &name.to_string()[..] {
-            "ignore_args" => Ok(ConfigAttrib::IgnoreArgs(content.parse::<IgnoreArgsAttrib>()?)),
+            "ignore_args" => Ok(ConfigAttrib::IgnoreArgs(
+                content.parse::<IgnoreArgsAttrib>()?,
+            )),
             "thread_local" => Ok(ConfigAttrib::UseTls),
             _ => Err(syn::parse::Error::new(
-                name.span(), format!("unrecognized config option '{}'", name.to_string())
-            ))
+                name.span(),
+                format!("unrecognized config option '{}'", name),
+            )),
         }
     }
 }

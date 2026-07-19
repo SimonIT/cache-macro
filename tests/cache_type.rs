@@ -1,7 +1,7 @@
 use cache_macro::cache;
-use std::time::Duration;
 use expiring_map::ExpiringMap;
 use std::hash::Hash;
+use std::time::Duration;
 
 #[test]
 fn cache_type() {
@@ -16,7 +16,8 @@ fn cache_type() {
 }
 
 fn custom_create_cache_method<K, V>(duration: Duration, _extra_arg: u32) -> ExpiringMap<K, V>
-    where K: Eq + Hash
+where
+    K: Eq + Hash,
 {
     ExpiringMap::new(duration)
 }
