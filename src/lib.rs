@@ -6,7 +6,7 @@
 //! # Example:
 //!
 //! ```rust
-//! use cache_macro::cache;
+//! use cache_macro_stable_rust::cache;
 //! use lru_cache::LruCache;
 //!
 //! #[cache(LruCache : LruCache::new(20))]
@@ -57,7 +57,7 @@
 //!
 //! ### Example:
 //! ```rust
-//! use cache_macro::cache;
+//! use cache_macro_stable_rust::cache;
 //! use lru_cache::LruCache;
 //! #[cache(LruCache : LruCache::new(20))]
 //! #[cache_cfg(ignore_args = call_count)]
@@ -85,7 +85,7 @@
 //! Expanding on the first example:
 //!
 //! ```rust
-//! use cache_macro::cache;
+//! use cache_macro_stable_rust::cache;
 //! use lru_cache::LruCache;
 //!
 //! #[cache(LruCache : LruCache::new(20))]
@@ -226,7 +226,10 @@ fn lru_cache_impl(attr: Attr, item: TokenStream) -> Result<TokenStream> {
     let mut original_fn: syn::ItemFn = match syn::parse(item.clone()) {
         Ok(ast) => ast,
         Err(e) => {
-            return Err(DiagnosticError::new_with_syn_error(String::from("lru_cache may only be used on functions"), e));
+            return Err(DiagnosticError::new_with_syn_error(
+                String::from("lru_cache may only be used on functions"),
+                e,
+            ));
         }
     };
 
@@ -402,7 +405,9 @@ fn get_cache_fn_return_type(original_fn: &syn::ItemFn) -> Result<Box<syn::Type>>
     if let syn::ReturnType::Type(_, ref ty) = original_fn.decl.output {
         Ok(ty.clone())
     } else {
-        Err(DiagnosticError::new(String::from("There's no point of caching the output of a function that has no output")))
+        Err(DiagnosticError::new(String::from(
+            "There's no point of caching the output of a function that has no output",
+        )))
     }
 }
 
@@ -464,10 +469,14 @@ fn get_args_and_types(
     for input in &f.decl.inputs {
         match input {
             syn::FnArg::SelfValue(_p) => {
-                return Err(DiagnosticError::new(String::from("`self` arguments are currently unsupported by lru_cache")));
+                return Err(DiagnosticError::new(String::from(
+                    "`self` arguments are currently unsupported by lru_cache",
+                )));
             }
             syn::FnArg::SelfRef(_p) => {
-                return Err(DiagnosticError::new(String::from("`&self` arguments are currently unsupported by lru_cache")));
+                return Err(DiagnosticError::new(String::from(
+                    "`&self` arguments are currently unsupported by lru_cache",
+                )));
             }
             syn::FnArg::Captured(arg_captured) => {
                 let mut segments: syn::punctuated::Punctuated<_, Token![::]> =
@@ -480,7 +489,9 @@ fn get_args_and_types(
                         arguments: syn::PathArguments::None,
                     });
                 } else {
-                    return Err(DiagnosticError::new(String::from("unsupported argument kind")));
+                    return Err(DiagnosticError::new(String::from(
+                        "unsupported argument kind",
+                    )));
                 }
 
                 let arg_path = syn::Expr::Path(syn::ExprPath {
@@ -509,10 +520,14 @@ fn get_args_and_types(
                 call_args.push(arg_path);
             }
             syn::FnArg::Inferred(_p) => {
-                return Err(DiagnosticError::new(String::from("inferred arguments are currently unsupported by lru_cache")));
+                return Err(DiagnosticError::new(String::from(
+                    "inferred arguments are currently unsupported by lru_cache",
+                )));
             }
             syn::FnArg::Ignored(_p) => {
-                return Err(DiagnosticError::new(String::from("ignored arguments are currently unsupported by lru_cache")));
+                return Err(DiagnosticError::new(String::from(
+                    "ignored arguments are currently unsupported by lru_cache",
+                )));
             }
         }
     }

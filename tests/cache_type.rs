@@ -1,4 +1,4 @@
-use cache_macro::cache;
+use cache_macro_stable_rust::cache;
 use expiring_map::ExpiringMap;
 use std::hash::Hash;
 use std::time::Duration;

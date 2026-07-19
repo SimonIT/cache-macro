@@ -1,4 +1,4 @@
-use cache_macro::cache;
+use cache_macro_stable_rust::cache;
 use lru_cache::LruCache;
 
 #[test]

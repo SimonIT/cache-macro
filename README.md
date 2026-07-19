@@ -16,7 +16,7 @@ Previously named 'lru-cache-macros', but renamed to reflect the broadening of sc
 # Example:
 
 ```rust
-use cache_macro::cache;
+use cache_macro_stable_rust::cache;
 use lru_cache::LruCache;
 
 #[cache(LruCache : LruCache::new(20))]
@@ -67,7 +67,7 @@ returning the number of times executed, or other introspection purposes.
 
 ### Example:
 ```rust
-use cache_macro::cache;
+use cache_macro_stable_rust::cache;
 use lru_cache::LruCache;
 #[cache(LruCache : LruCache::new(20))]
 #[cache_cfg(ignore_args = call_count)]
@@ -95,7 +95,7 @@ but each thread will be given its own cache, and all caching will not affect any
 Expanding on the first example:
 
 ```rust
-use cache_macro::cache;
+use cache_macro_stable_rust::cache;
 use lru_cache::LruCache;
 
 #[cache(LruCache : LruCache::new(20))]
