@@ -1,6 +1,5 @@
-use std::result;
 use proc_macro::Diagnostic;
-use syn;
+use std::result;
 
 pub struct DiagnosticError {
     diagnostic: Diagnostic,
@@ -15,7 +14,10 @@ impl DiagnosticError {
             syn_error: None,
         }
     }
-    pub fn new_with_syn_error(diagnostic: Diagnostic, syn_error: syn::parse::Error) -> DiagnosticError {
+    pub fn new_with_syn_error(
+        diagnostic: Diagnostic,
+        syn_error: syn::parse::Error,
+    ) -> DiagnosticError {
         DiagnosticError {
             diagnostic,
             syn_error: Some(syn_error),

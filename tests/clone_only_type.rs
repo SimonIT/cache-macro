@@ -3,7 +3,6 @@ use lru_cache::LruCache;
 
 use std::ops;
 
-
 #[derive(Clone, Eq, PartialEq, Hash, Debug, Ord, PartialOrd)]
 struct NoCopyI32(i32);
 

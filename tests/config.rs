@@ -1,8 +1,8 @@
 use cache_macro::cache;
 use lru_cache::LruCache;
 
-use std::thread;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time;
 
 #[test]
@@ -38,14 +38,14 @@ fn multithreaded() {
         }
     }
 
-    let t1 = thread::spawn( || {
+    let t1 = thread::spawn(|| {
         assert_eq!(fib(39), 102_334_155);
     });
 
     let ten_millis = time::Duration::from_millis(10);
     thread::sleep(ten_millis);
 
-    let t2 = thread::spawn( || {
+    let t2 = thread::spawn(|| {
         assert_eq!(fib(39), 102_334_155);
     });
 

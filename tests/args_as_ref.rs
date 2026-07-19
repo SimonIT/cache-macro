@@ -15,4 +15,3 @@ fn args_as_ref() {
 
     assert_eq!(fib(&19), 6765);
 }
-
