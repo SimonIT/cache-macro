@@ -49,6 +49,20 @@ fn async_fn() {
     assert_eq!(CALL_COUNT.load(Ordering::SeqCst), 1);
 }
 
+fn assert_send<F: Send>(future: F) -> F {
+    future
+}
+
+#[test]
+fn async_fn_is_send() {
+    #[cache(LruCache : LruCache::new(20))]
+    async fn cached(x: u32) -> u32 {
+        x + 1
+    }
+
+    assert_eq!(block_on(assert_send(cached(1))), 2);
+}
+
 #[test]
 fn async_thread_local_fn() {
     static CALL_COUNT: AtomicUsize = AtomicUsize::new(0);
