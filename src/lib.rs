@@ -371,14 +371,18 @@ fn build_mutex_cache_body(
 
             let cloned_args = #cloned_args;
 
-            let mut cache_unlocked = cache.lock().unwrap();
-            let stored_result = cache_unlocked.get_mut(&cloned_args);
-            if let Some(stored_result) = stored_result {
-                return stored_result.clone();
+            // Scoped so the guard is released (by the block ending) before the
+            // potentially recursive or awaited inner call. A manual `drop()` here
+            // instead of a block would make async wrappers non-`Send`, since rustc's
+            // generator-liveness analysis keeps the guard live across the `.await`
+            // whenever an earlier branch returns.
+            let stored_result = {
+                let mut cache_unlocked = cache.lock().unwrap();
+                cache_unlocked.get_mut(&cloned_args).cloned()
             };
-
-            // must unlock here to allow potentially recursive call
-            drop(cache_unlocked);
+            if let Some(stored_result) = stored_result {
+                return stored_result;
+            }
 
             let ret = #inner_fn_call;
             let mut cache_unlocked = cache.lock().unwrap();
